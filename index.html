@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <meta name="theme-color" content="#e8eef0" />
+  <title>Calculadora de Impuesto Predial</title>
+  <script>
+    // Tema guardado (se aplica antes de pintar para evitar parpadeo). Sin elección, manda el sistema.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("tema"); } catch (e) {}
+      if (t !== "claro" && t !== "oscuro") t = matchMedia("(prefers-color-scheme: dark)").matches ? "oscuro" : "claro";
+      document.documentElement.dataset.tema = t;
+    })();
+  </script>
+  <style>
+    /* ============ COLORES ============ */
+    :root {
+      color-scheme: light;
+      --bg: #e8eef0;
+      --surface: #ffffff;
+      --field: #f5f8f9;
+      --track: #e3eaed;
+      --ink: #12262e;
+      --muted: #4e636c;
+      --line: #cfdade;
+      --line-strong: #81969f;
+      --primary: #0e5a73;      /* petróleo: acciones y 2027 */
+      --on-primary: #ffffff;
+      --y2026: #5b7480;        /* pizarra: ejercicio anterior */
+      --y2027: #0e5a73;
+      --good: #1b7346;         /* descuentos y bajas */
+      --on-good: #ffffff;
+      --up: #b23a1e;           /* aumentos y errores */
+      --warn-bg: #fcefd2;
+      --warn: #744700;
+      --plano: #b9c9cf;
+      --shadow: 0 1px 2px rgba(18,38,46,.06), 0 10px 28px -14px rgba(18,38,46,.28);
+      --ease: cubic-bezier(.2,.8,.2,1);
+    }
+    :root[data-tema="oscuro"] {
+      color-scheme: dark;
+      --bg: #0c181d;
+      --surface: #14262d;
+      --field: #0d1b21;
+      --track: #0d1b21;
+      --ink: #eaf2f4;
+      --muted: #a0b4bc;
+      --line: #2a424c;
+      --line-strong: #5f7a85;
+      --primary: #6cc4de;
+      --on-primary: #06222c;
+      --y2026: #93a9b2;
+      --y2027: #6cc4de;
+      --good: #6fd39c;
+      --on-good: #06281a;
+      --up: #ff9a7d;
+      --warn-bg: #3a2c10;
+      --warn: #f3c469;
+      --plano: #21383f;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 14px 32px -16px rgba(0,0,0,.7);
+    }
+
+    /* ============ BASE ============ */
+    * { box-sizing: border-box; }
+    html { scroll-padding: 16px 0 96px; -webkit-text-size-adjust: 100%; }
+    html:has(dialog[open]) { overflow: hidden; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 400 1rem/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      transition: background-color .3s, color .3s;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+    :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    svg.ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+    /* Plano catastral de fondo */
+    .plano {
+      position: absolute; inset: 0 0 auto; width: 100%; height: 420px; z-index: -1; pointer-events: none;
+      fill: none; stroke: var(--plano); stroke-width: 1.4;
+      -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent);
+    }
+    .plano path { stroke-dasharray: 1; animation: trazar 1.8s var(--ease) both; }
+    .plano path:nth-child(2) { animation-delay: .15s; }
+    .plano path:nth-child(3) { animation-delay: .3s; }
+
+    /* ============ ESTRUCTURA ============ */
+    .container { width: 100%; max-width: 1080px; margin: 0 auto; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: clamp(1.4rem, 1.1rem + 1.4vw, 2rem); line-height: 1.15; font-weight: 750; letter-spacing: -.02em; text-wrap: balance; }
+    .layout { display: grid; gap: 16px; }
+    .layout > * { min-width: 0; }
+    .panel { background: var(--surface); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); animation: entrar .5s var(--ease) both; transition: background-color .3s; }
+
+    @media (min-width: 900px) {
+      body { padding: 40px 32px 28px; }
+      .top { margin-bottom: 28px; }
+      .layout { grid-template-columns: 372px minmax(0, 1fr); gap: 24px; align-items: start; }
+      .panel { padding: 24px; }
+    }
+    @media (min-width: 900px) and (min-height: 660px) {
+      .panel { position: sticky; top: 24px; }
+    }
+
+    .btn-tema {
+      display: grid; place-items: center; width: 44px; height: 44px; flex: none;
+      border: 0; border-radius: 12px; background: var(--surface); color: var(--primary); box-shadow: var(--shadow);
+      transition: transform .2s var(--ease), background-color .3s;
+    }
+    .btn-tema:active { transform: scale(.93); }
+    .btn-tema svg { grid-area: 1/1; transition: transform .45s var(--ease), opacity .25s; }
+    .btn-tema .sol, [data-tema="oscuro"] .btn-tema .luna { opacity: 0; transform: rotate(-90deg) scale(.5); }
+    [data-tema="oscuro"] .btn-tema .sol { opacity: 1; transform: none; }
+
+    /* ============ FORMULARIO ============ */
+    .input-group { margin-bottom: 20px; }
+    label, .label { display: block; font-size: .9rem; font-weight: 600; color: var(--ink); }
+    .label-row { display: flex; justify-content: space-between; align-items: center; min-height: 44px; margin-top: -10px; }
+    .btn-clear {
+      background: none; border: 0; color: var(--primary); font-size: .9rem; font-weight: 600;
+      min-height: 44px; padding: 0 10px; margin-right: -10px; border-radius: 10px;
+    }
+    .btn-clear:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    .campo { position: relative; }
+    .campo-valor::before {
+      content: "$"; position: absolute; left: 16px; top: 50%; transform: translateY(-50%);
+      font-size: 1.5rem; font-weight: 600; color: var(--muted); pointer-events: none;
+    }
+    .campo input, .campo select {
+      width: 100%; background: var(--field); border: 1.5px solid var(--line-strong); border-radius: 12px; outline: none;
+      transition: border-color .2s, box-shadow .2s, background-color .3s;
+    }
+    .campo input { height: 62px; padding: 0 14px 0 38px; font-size: 1.6rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+    .campo input::placeholder { color: var(--line-strong); }
+    .campo select { height: 50px; margin-top: 8px; padding: 0 44px 0 14px; font-weight: 600; appearance: none; -webkit-appearance: none; }
+    .campo select option { background: var(--surface); color: var(--ink); }
+    .campo-tipo svg { position: absolute; right: 14px; bottom: 15px; color: var(--muted); pointer-events: none; }
+    .campo input:focus, .campo select:focus { border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 22%, transparent); }
+    .campo input[aria-invalid="true"] { border-color: var(--up); animation: sacudir .35s; }
+    .campo input[aria-invalid="true"]:focus { box-shadow: 0 0 0 4px color-mix(in srgb, var(--up) 22%, transparent); }
+
+    /* Control segmentado: el fondo activo se desliza */
+    .pill-group {
+      --i: 0; --thumb: var(--primary);
+      position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      margin-top: 8px; padding: 4px; background: var(--track); border-radius: 14px; transition: background-color .3s;
+    }
+    .pill-group::before {
+      content: ""; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3);
+      border-radius: 10px; background: var(--thumb); transform: translateX(calc(var(--i) * 100%));
+      transition: transform .35s var(--ease), background-color .3s;
+    }
+    .pill {
+      position: relative; min-height: 44px; padding: 6px 4px; border: 0; border-radius: 10px; background: none;
+      color: var(--muted); font-size: .95rem; font-weight: 650; line-height: 1.2; user-select: none; -webkit-user-select: none;
+      transition: color .25s, transform .15s;
+    }
+    .pill small { display: block; font-size: .75rem; font-weight: 500; margin-top: 1px; }
+    .pill-discount { min-height: 54px; }
+    .pill:active { transform: scale(.96); }
+    .pill.active { color: var(--on-primary); }
+    .pill-group.con-descuento { --thumb: var(--good); }
+    .con-descuento .pill.active { color: var(--on-good); }
+
+    .table-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn-secondary {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      min-height: 46px; padding: 0 12px; background: transparent; border: 1.5px solid var(--line); border-radius: 12px;
+      color: var(--primary); font-size: .9rem; font-weight: 600;
+      transition: border-color .2s, background-color .2s, transform .15s;
+    }
+    .btn-secondary:active { transform: scale(.97); }
+
+    /* ============ RESULTADOS ============ */
+    .results { display: grid; gap: 16px; container-type: inline-size; }
+    .cards { display: grid; gap: 16px; }
+    @container (min-width: 560px) { .cards.dos { grid-template-columns: 1fr 1fr; } }
+
+    .result-card, .diff-box, .aviso { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); transition: background-color .3s, transform .25s var(--ease); }
+    .result-card { --c: var(--y2027); padding: 20px; display: flex; flex-direction: column; animation: entrar .45s var(--ease) both; }
+    .result-card[data-anio="2026"] { --c: var(--y2026); }
+    .result-card:nth-child(2) { animation-delay: .07s; }
+    .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .card-head h2 { margin: 0; font-size: 1.15rem; font-weight: 700; color: var(--c); }
+    .card-head span { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .total-label { margin-top: 14px; font-size: .85rem; color: var(--muted); }
+    .total-amount {
+      font-size: clamp(1.7rem, 1.4rem + 1.6vw, 2.15rem); line-height: 1.15; font-weight: 750; letter-spacing: -.025em;
+      font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+    }
+    .badge { align-self: flex-start; margin-top: 10px; padding: 4px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: .8rem; font-weight: 600; animation: aparecer .3s var(--ease); }
+
+    /* Tramo de la tarifa en el que cae el valor */
+    .escala { display: flex; gap: 3px; margin-top: 18px; }
+    .escala i { flex: 1; height: 7px; border-radius: 3px; background: var(--track); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .3s, box-shadow .3s, transform .3s var(--ease); }
+    .escala i.on { background: var(--c); box-shadow: none; transform: scaleY(1.6); }
+    .rango { margin: 9px 0 14px; font-size: .85rem; color: var(--muted); }
+
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: .9rem; color: var(--muted); }
+    .row span:last-child { color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+    .row.desc span { color: var(--good); font-weight: 600; }
+    .row.desc { animation: aparecer .3s var(--ease); }
+
+    .diff-box { padding: 20px; animation: entrar .45s .14s var(--ease) both; }
+    .diff-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 14px; margin-bottom: 14px; }
+    .diff-head h2 { margin: 0; font-size: 1rem; font-weight: 650; }
+    .diff-valor { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .diff-valor.sube { color: var(--up); }
+    .diff-valor.baja { color: var(--good); }
+    .barra { display: grid; grid-template-columns: 2.6rem 1fr; align-items: center; gap: 10px; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .barra + .barra { margin-top: 8px; }
+    .barra div { height: 14px; border-radius: 4px; background: var(--track); overflow: hidden; }
+    .barra b { display: block; height: 100%; width: 0; border-radius: 4px; background: var(--y2027); transition: width .6s var(--ease); }
+    .barra b[data-anio="2026"] { background: var(--y2026); }
+
+    .btn-copiar { justify-self: start; background: var(--surface); }
+    .btn-copiar.ok { color: var(--good); border-color: var(--good); }
+
+    .aviso { padding: 40px 24px; text-align: center; color: var(--muted); animation: entrar .45s var(--ease) both; }
+    .aviso p { margin: 0 auto; max-width: 34ch; text-wrap: balance; }
+    .aviso svg { display: block; width: 132px; height: 96px; margin: 0 auto 16px; fill: none; stroke: var(--line-strong); stroke-width: 1.6; stroke-linejoin: round; }
+    .aviso svg path { stroke-dasharray: 1; animation: trazar 1.4s .2s var(--ease) both; }
+    .aviso svg .lote { stroke: var(--primary); stroke-width: 2.4; fill: color-mix(in srgb, var(--primary) 14%, transparent); animation-delay: .6s; }
+    .aviso.error { color: var(--up); font-weight: 600; padding: 24px; }
+    @media (min-width: 900px) { .aviso:not(.error) { padding: 96px 24px; } }
+
+    /* Resumen fijo en móvil mientras los resultados quedan fuera de pantalla */
+    .resumen {
+      position: fixed; z-index: 5; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom));
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      min-height: 58px; padding: 8px 16px; border: 0; border-radius: 16px; background: var(--primary); color: var(--on-primary);
+      box-shadow: 0 12px 30px -8px rgba(0,0,0,.45); text-align: left;
+      transform: translateY(150%); visibility: hidden; transition: transform .35s var(--ease), visibility .35s;
+    }
+    .resumen.ver { transform: none; visibility: visible; }
+    .resumen-datos { display: flex; flex-wrap: wrap; gap: 2px 20px; font-size: .78rem; line-height: 1.25; }
+    .resumen-datos b { display: block; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+    @media (min-width: 900px) { .resumen { display: none; } }
+
+    .app-footer { margin-top: 28px; text-align: center; font-size: .82rem; color: var(--muted); }
+    .app-footer strong { color: var(--ink); font-weight: 600; }
+    .app-footer span { display: block; margin-top: 2px; }
+
+    /* ============ TABLAS DE TASAS ============ */
+    .modal {
+      width: calc(100% - 32px); max-width: 560px; max-height: 85vh; max-height: 85dvh; padding: 0; overflow: hidden;
+      background: var(--surface); color: var(--ink); border: 0; border-radius: 20px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.6);
+      opacity: 0; transform: translateY(24px) scale(.98);
+      transition: opacity .25s, transform .3s var(--ease), overlay .3s allow-discrete, display .3s allow-discrete;
+    }
+    .modal[open] { display: flex; flex-direction: column; opacity: 1; transform: none; }
+    .modal::backdrop { background: rgba(6,16,20,.6); opacity: 0; transition: opacity .3s, overlay .3s allow-discrete, display .3s allow-discrete; }
+    .modal[open]::backdrop { opacity: 1; }
+    @starting-style {
+      .modal[open] { opacity: 0; transform: translateY(24px) scale(.98); }
+      .modal[open]::backdrop { opacity: 0; }
+    }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px 10px 20px; border-bottom: 1px solid var(--line); }
+    .modal-header h2 { margin: 0; font-size: 1.15rem; }
+    .modal-close { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: none; color: var(--muted); }
+    .modal-body { padding: 18px 20px 22px; overflow-y: auto; overscroll-behavior: contain; font-size: .9rem; }
+    .modal-body h3 { margin: 0 0 4px; font-size: 1rem; color: var(--primary); }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 22px; }
+    th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-size: .8rem; font-weight: 600; }
+    td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    tr.actual td { background: color-mix(in srgb, var(--primary) 14%, transparent); font-weight: 650; }
+    tr.actual td:first-child { border-radius: 8px 0 0 8px; }
+    tr.actual td:last-child { border-radius: 0 8px 8px 0; }
+
+    @media (max-width: 599px) { /* hoja inferior */
+      .modal { width: 100%; max-width: none; margin: auto 0 0; border-radius: 20px 20px 0 0; transform: translateY(100%); opacity: 1; }
+      .modal-body { padding-bottom: max(22px, env(safe-area-inset-bottom)); }
+      @starting-style { .modal[open] { opacity: 1; transform: translateY(100%); } }
+    }
+
+    @media (max-width: 359px) { /* teléfonos muy angostos */
+      .panel, .result-card, .diff-box { padding: 16px; }
+      .campo input { font-size: 1.3rem; padding-left: 34px; }
+      .total-amount { font-size: 1.45rem; }
+      .pill small { font-size: .69rem; letter-spacing: -.01em; }
+      .btn-secondary { padding: 0 6px; font-size: .84rem; }
+    }
+
+    @media (hover: hover) {
+      .result-card:hover { transform: translateY(-3px); }
+      .btn-secondary:hover { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, var(--surface)); }
+      .pill:not(.active):hover, .modal-close:hover { color: var(--ink); }
+      .campo input:hover:not(:focus), .campo select:hover:not(:focus) { border-color: var(--muted); }
+    }
+
+    /* ============ ANIMACIONES ============ */
+    @keyframes entrar { from { opacity: 0; transform: translateY(14px); } }
+    @keyframes aparecer { from { opacity: 0; transform: translateY(-5px); } }
+    @keyframes trazar { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+    @keyframes sacudir { 25% { transform: translateX(-5px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after, ::backdrop { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+
+<svg class="plano" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+  <path pathLength="1" d="M-20 104 L250 90 L520 118 L860 52 L1220 104 M-20 250 L300 214 L560 268 L900 206 L1220 262" />
+  <path pathLength="1" d="M156 95 L176 228 L160 430 M400 -10 L388 104 L420 239 L440 430 M690 -10 L700 83 L716 240 L700 430 M1010 -10 L1000 74 L1040 231 L1060 430" />
+  <path pathLength="1" d="M263 91 L290 215 M160 150 L400 160 M540 114 L566 267 M404 172 L700 178 M850 54 L880 210 M708 150 L1016 148 M1108 88 L1130 246" />
+</svg>
+
+<div class="container">
+  <header class="top">
+    <h1>Calculadora Predial</h1>
+    <button type="button" class="btn-tema" id="btnTema" aria-label="Cambiar a tema oscuro">
+      <svg class="ico luna" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg>
+      <svg class="ico sol" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+    </button>
+  </header>
+
+  <main class="layout">
+    <section class="panel" aria-label="Datos del predio">
+      <div class="input-group">
+        <div class="label-row">
+          <label for="valorCatastral">Valor catastral</label>
+          <button type="button" class="btn-clear" id="btnLimpiar">Limpiar</button>
+        </div>
+        <!-- inputmode="decimal": teclado numérico con punto en móvil -->
+        <div class="campo campo-valor">
+          <input type="text" id="valorCatastral" placeholder="0" inputmode="decimal" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="input-group">
+        <label for="tipoPredio">Tipo de predio</label>
+        <div class="campo campo-tipo">
+          <select id="tipoPredio">
+            <option value="urbano_const" selected>I. Urbano Construido</option>
+            <option value="urbano_baldio">II. Urbano Baldío</option>
+            <option value="suburbano_const">III. Suburbano Construido</option>
+            <option value="suburbano_baldio">IV. Suburbano Baldío</option>
+            <option value="rural_part">V. Rural Particular</option>
+            <option value="rural_ejidal">VI. Rural Ejidal</option>
+          </select>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </div>
+      </div>
+
+      <div class="input-group">
+        <div class="label" id="lblModo">Tasa / esquema</div>
+        <div class="pill-group" role="group" aria-labelledby="lblModo">
+          <button type="button" class="pill" data-mode="2026">2026</button>
+          <button type="button" class="pill" data-mode="2027">2027</button>
+          <button type="button" class="pill active" data-mode="ambos">Ambos</button>
+        </div>
+      </div>
+
+      <div class="input-group">
+        <div class="label" id="lblDesc">Descuento al pago</div>
+        <div class="pill-group" role="group" aria-labelledby="lblDesc">
+          <button type="button" class="pill pill-discount active" data-disc="0">0% <small>Sin desc.</small></button>
+          <button type="button" class="pill pill-discount" data-disc="20">20% <small>Pronto pago</small></button>
+          <button type="button" class="pill pill-discount" data-disc="50">50% <small>Pensionados</small></button>
+        </div>
+      </div>
+
+      <div class="table-buttons">
+        <button type="button" class="btn-secondary" data-tabla="2026">Ver tasas 2026</button>
+        <button type="button" class="btn-secondary" data-tabla="2027">Ver tasas 2027</button>
+      </div>
+    </section>
+
+    <section id="output" class="results" aria-label="Resultados"></section>
+  </main>
+
+  <!-- Lectores de pantalla: se anuncia el resultado final, no cada paso de la animación -->
+  <div id="estado" class="sr-only" role="status"></div>
+
+  <footer class="app-footer">
+    Desarrollado por <strong>Ing. Axel Jesús García Ramírez</strong>
+    <span>Catastro Xalapa</span>
+  </footer>
+</div>
+
+<button type="button" class="resumen" id="resumen">
+  <span class="resumen-datos" id="resumenDatos"></span>
+  <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>
+  <span class="sr-only">Ver el detalle</span>
+</button>
+
+<!-- Modal para ver Tablas de Tasas -->
+<dialog id="tableModal" class="modal" aria-labelledby="modalTitle">
+  <div class="modal-header">
+    <h2 id="modalTitle">Tablas de Tasas</h2>
+    <button type="button" class="modal-close" id="modalClose" aria-label="Cerrar">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div id="modalBody" class="modal-body"></div>
+</dialog>
+
+<script>
+"use strict";
+
+// =====================================================================
+// 1. CONFIGURACIÓN: LO ÚNICO QUE SE EDITA CUANDO CAMBIAN TASAS O CUOTA
+//    El cálculo y las tablas de consulta salen de aquí, así que
+//    siempre muestran lo mismo.
+// =====================================================================
+
+// UMA diaria por ejercicio. La cuota mínima anual es de 5 UMAs.
+// Cuando el INEGI publique la UMA 2027 (enero; vigente desde el 1 de febrero),
+// cambia aquí solo el valor de "2027".
+const UMA = { "2026": 117.31, "2027": 117.31 };
+const UMAS_CUOTA_MINIMA = 5;
+
+// Cada rango: [apartado, valor catastral máximo (inclusive), tasa al millar]
+const SIN_TOPE = Infinity;
+const TASAS = {
+  // Fuente: tarifa oficial 2026 y QUERY_RECAUDACIÓN_2026.sql
+  "2026": {
+    urbano_const: [
+      ["I.a", 300000, 0.52],
+      ["I.b", 400000, 0.52],
+      ["I.c", 800000, 0.60],
+      ["I.d", 1200000, 0.80],
+      ["I.e", 2500000, 0.90],
+      ["I.f", 5000000, 1.00],
+      ["I.g", 7000000, 1.08],
+      ["I.h", SIN_TOPE, 1.15]
+    ],
+    urbano_baldio: [
+      ["II.a", 70000, 2.50],
+      ["II.b", 300000, 2.50],
+      ["II.c", 450000, 2.80],
+      ["II.d", 700000, 2.90],
+      ["II.e", SIN_TOPE, 3.00]
+    ],
+    suburbano_const: [
+      ["III.a", 300000, 0.848],
+      ["III.b", 400000, 0.848],
+      ["III.c", 700000, 0.848],
+      ["III.d", SIN_TOPE, 0.95]
+    ],
+    suburbano_baldio: [
+      ["IV.a", 70000, 5.649],
+      ["IV.b", 300000, 5.649],
+      ["IV.c", 450000, 5.649],
+      ["IV.d", 700000, 5.649],
+      ["IV.e", SIN_TOPE, 5.649]
+    ],
+    rural_part: [["V", SIN_TOPE, 0.113]],
+    rural_ejidal: [["VI", SIN_TOPE, 0.0013]]
+  },
+  // Fuente: tarifa oficial 2027 (Artículo 5) y QUERY_RECAUDACION_2027.sql
+  "2027": {
+    urbano_const: [
+      ["I.a", 800000, 0.60],
+      ["I.b", 1500000, 0.90],
+      ["I.c", 2500000, 1.00],
+      ["I.d", 5000000, 1.10],
+      ["I.e", 7000000, 1.18],
+      ["I.f", 10000000, 1.25],
+      ["I.g", 20000000, 1.40],
+      ["I.h", SIN_TOPE, 1.60]
+    ],
+    urbano_baldio: [
+      ["II.a", 250000, 3.00],
+      ["II.b", 500000, 3.10],
+      ["II.c", 750000, 3.30],
+      ["II.d", 1000000, 3.40],
+      ["II.e", SIN_TOPE, 3.50]
+    ],
+    suburbano_const: [
+      ["III.a", 500000, 0.848],
+      ["III.b", 750000, 0.90],
+      ["III.c", 1000000, 0.95],
+      ["III.d", SIN_TOPE, 1.00]
+    ],
+    suburbano_baldio: [["IV", SIN_TOPE, 5.649]],
+    rural_part: [["V", SIN_TOPE, 0.15]],
+    rural_ejidal: [["VI", SIN_TOPE, 0.05]]
+  }
+};
+
+const TIPOS = {
+  urbano_const: "I. Urbano Construido",
+  urbano_baldio: "II. Urbano Baldío",
+  suburbano_const: "III. Suburbano Construido",
+  suburbano_baldio: "IV. Suburbano Baldío",
+  rural_part: "V. Rural Particular",
+  rural_ejidal: "VI. Rural Ejidal"
+};
+
+const MAX_DIGITOS = 12; // tope de captura: 999,999,999,999.99
+
+// =====================================================================
+// 2. CÁLCULO (en centavos enteros, para que el redondeo sea exacto)
+// =====================================================================
+const aCentavos = (pesos) => BigInt(Math.round(pesos * 100));
+
+const cuotaMinima = (anio) => aCentavos(UMA[anio] * UMAS_CUOTA_MINIMA);
+
+// División con redondeo al centavo más cercano (.5 hacia arriba, como SQL Server)
+const dividir = (n, d) => (n + d / 2n) / d;
+
+function calcular(anio, tipo, vc) { // vc: valor catastral en centavos
+  const rangos = TASAS[anio][tipo];
+  const i = rangos.findIndex(([, tope]) => tope === SIN_TOPE || vc <= aCentavos(tope));
+  const [apartado, , millar] = rangos[i];
+  const minima = cuotaMinima(anio);
+
+  const bruto = dividir(vc * BigInt(Math.round(millar * 10000)), 10000000n);
+  const esMinima = bruto < minima;
+  const base = esMinima ? minima : bruto;
+  const final = dividir(base * BigInt(100 - currentDiscount), 100n);
+
+  return { anio, millar, rango: `${apartado} (${textoRango(rangos, i)})`, bruto, base, final, minima, esMinima };
+}
+
+function textoRango(rangos, i) {
+  const pesos = (n) => "$" + n.toLocaleString("es-MX");
+  const tope = rangos[i][1];
+  if (rangos.length === 1) return "Tasa única";
+  if (i === 0) return `Hasta ${pesos(tope)}`;
+  const desde = `Más de ${pesos(rangos[i - 1][1])}`;
+  return tope === SIN_TOPE ? desde : `${desde} a ${pesos(tope)}`;
+}
+
+function fmt(centavos) {
+  return (Number(centavos) / 100).toLocaleString("es-MX", { style: "currency", currency: "MXN" });
+}
+
+// =====================================================================
+// 3. CAPTURA DEL VALOR CATASTRAL (acepta centavos y pegar "$1,250,000.50")
+// =====================================================================
+const inputVC = document.getElementById("valorCatastral");
+const selTipo = document.getElementById("tipoPredio");
+const out = document.getElementById("output");
+const modal = document.getElementById("tableModal");
+
+let currentMode = "ambos";
+let currentDiscount = 0; // 0, 20, 50
+
+// Devuelve { centavos } o { error }
+function leerValor() {
+  const texto = inputVC.value.trim();
+  if (!texto) return { centavos: 0n };
+  const limpio = texto.replace(/[$,\s]/g, "");
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(limpio)) {
+    return { error: "Valor no válido. Usa solo números y un punto para los centavos, por ejemplo 1,250,000.50" };
+  }
+  const [entero, dec = ""] = limpio.split(".");
+  if (entero.replace(/^0+/, "").length > MAX_DIGITOS) {
+    return { error: "El valor es demasiado grande. Revisa la cantidad capturada." };
+  }
+  return { centavos: BigInt((entero || "0") + dec.slice(0, 2).padEnd(2, "0")) };
+}
+
+// Pone comas sin mover el cursor de lugar
+function formatearInput() {
+  const texto = inputVC.value;
+  const limpio = texto.replace(/[$,\s]/g, "");
+  if (!/^\d*\.?\d*$/.test(limpio)) return; // no válido: se deja visible para corregirlo
+
+  const cursor = inputVC.selectionStart ?? texto.length;
+  const antes = texto.slice(0, cursor).replace(/[^\d.]/g, "").length;
+
+  const [entero, dec] = limpio.split(".");
+  const sinCeros = entero.replace(/^0+(?=\d)/, "");
+  const nuevo = sinCeros.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (dec === undefined ? "" : "." + dec.slice(0, 2));
+  if (nuevo === texto) return;
+
+  let faltan = Math.max(0, antes - (entero.length - sinCeros.length));
+  let pos = 0;
+  while (pos < nuevo.length && faltan > 0) {
+    if (nuevo[pos] !== ",") faltan--;
+    pos++;
+  }
+  inputVC.value = nuevo;
+  if (document.activeElement === inputVC) inputVC.setSelectionRange(pos, pos);
+}
+
+// =====================================================================
+// 4. RESULTADOS
+//    Las tarjetas se crean una vez y luego solo se actualizan, para que
+//    las cifras y barras se animen en lugar de parpadear al teclear.
+// =====================================================================
+const $ = (id) => document.getElementById(id);
+const sinMovimiento = matchMedia("(prefers-reduced-motion: reduce)");
+const resumen = $("resumen");
+
+let vista = "";        // estructura que está en pantalla
+let resultados = [];   // último cálculo (vacío si no hay valor válido)
+let resultadosVisibles = true;
+let avisoTimer, copiarTimer;
+
+const animaciones = new Map(); // clave -> { valor mostrado, frame }
+
+// Lleva la cifra de lo que se ve al nuevo valor; siempre termina en el importe exacto
+function animarCifra(el, clave, centavos) {
+  const previa = animaciones.get(clave) ?? { valor: 0 };
+  cancelarCifra(previa);
+  const estado = { valor: previa.valor, frame: 0, cierre: 0 };
+  animaciones.set(clave, estado);
+  const desde = previa.valor, hasta = Number(centavos);
+  const terminar = () => { cancelarCifra(estado); estado.valor = hasta; el.textContent = fmt(centavos); };
+  if (desde === hasta || sinMovimiento.matches || document.hidden) return terminar();
+
+  const inicio = performance.now(), duracion = 420;
+  el.textContent = fmt(desde);
+  const paso = (ahora) => {
+    const t = Math.min(1, Math.max(0, (ahora - inicio) / duracion));
+    if (t === 1) return terminar();
+    estado.valor = Math.round(desde + (hasta - desde) * (1 - (1 - t) ** 3));
+    el.textContent = fmt(estado.valor);
+    estado.frame = requestAnimationFrame(paso);
+  };
+  estado.frame = requestAnimationFrame(paso);
+  estado.cierre = setTimeout(terminar, duracion + 80); // por si el navegador pausa la animación
+}
+
+function cancelarCifra(a) {
+  cancelAnimationFrame(a.frame);
+  clearTimeout(a.cierre);
+}
+
+function detenerCifras() {
+  animaciones.forEach(cancelarCifra);
+}
+
+function plantillaCard(anio) {
+  return `
+    <article class="result-card" data-anio="${anio}">
+      <div class="card-head"><h2>Tasa ${anio}</h2><span data-r="millar"></span></div>
+      <div class="total-label" data-r="etiqueta"></div>
+      <div class="total-amount" data-r="total"></div>
+      <div class="badge" data-r="minima" hidden></div>
+      <div class="escala" data-r="escala" aria-hidden="true"></div>
+      <div class="rango" data-r="rango"></div>
+      <div class="row"><span>Cálculo bruto</span><span data-r="bruto"></span></div>
+      <div class="row"><span>Impuesto anual base</span><span data-r="base"></span></div>
+      <div class="row desc" data-r="filaDesc" hidden><span data-r="descTxt"></span><span data-r="desc"></span></div>
+    </article>`;
+}
+
+const PLANTILLA_DIFERENCIA = `
+  <div class="diff-box">
+    <div class="diff-head"><h2>Variación de 2026 a 2027</h2><span class="diff-valor" id="difValor"></span></div>
+    <div aria-hidden="true">
+      <div class="barra"><span>2026</span><div><b data-anio="2026"></b></div></div>
+      <div class="barra"><span>2027</span><div><b data-anio="2027"></b></div></div>
+    </div>
+  </div>`;
+
+const ICONO_COPIAR = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V6a2 2 0 0 1 2-2h9v1"/></svg>`;
+const ICONO_LISTO = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`;
+
+const PLANTILLA_VACIO = `
+  <div class="aviso">
+    <svg viewBox="0 0 132 96" aria-hidden="true">
+      <path pathLength="1" d="M6 14 L124 6 L128 86 L10 92 Z M44 11 L48 90 M88 8 L90 88 M8 52 L126 46" />
+      <path pathLength="1" class="lote" d="M46 50 L89 48 L90 88 L48 90 Z" />
+    </svg>
+    <p>Ingresa un valor catastral para calcular</p>
+  </div>`;
+
+// Cambia la estructura solo cuando hace falta
+function mostrarVista(clave, html) {
+  if (vista === clave) return;
+  vista = clave;
+  detenerCifras();
+  out.innerHTML = html;
+}
+
+function actualizarCard(d) {
+  const card = out.querySelector(`.result-card[data-anio="${d.anio}"]`);
+  const r = (n) => card.querySelector(`[data-r="${n}"]`);
+  const rangos = TASAS[d.anio][selTipo.value];
+  const activo = rangos.findIndex(([ap]) => d.rango.startsWith(ap + " "));
+
+  r("millar").textContent = `${d.millar.toFixed(4)} al millar`;
+  r("etiqueta").textContent = currentDiscount ? `Total a pagar con ${currentDiscount}% de descuento` : "Total a pagar";
+  animarCifra(r("total"), "total" + d.anio, d.final);
+  r("rango").textContent = d.rango;
+  r("bruto").textContent = fmt(d.bruto);
+  r("base").textContent = fmt(d.base);
+
+  r("minima").hidden = !d.esMinima;
+  r("minima").textContent = `Aplica cuota mínima (${fmt(d.minima)})`;
+  r("filaDesc").hidden = !currentDiscount;
+  r("descTxt").textContent = `Descuento ${currentDiscount}%`;
+  r("desc").textContent = "-" + fmt(d.base - d.final);
+
+  const escala = r("escala");
+  if (escala.children.length !== rangos.length) escala.innerHTML = "<i></i>".repeat(rangos.length);
+  [...escala.children].forEach((s, i) => s.classList.toggle("on", i === activo));
+}
+
+function textoDiferencia(a, b) {
+  const diff = b.final - a.final;
+  if (diff === 0n) return { texto: "Sin cambio", clase: "" };
+  const signo = diff > 0n ? "+" : "-";
+  const abs = diff > 0n ? diff : -diff;
+  const pct = (Number(abs) / Number(a.final) * 100).toFixed(1);
+  return { texto: `${signo}${fmt(abs)} (${signo}${pct}%)`, clase: diff > 0n ? "sube" : "baja" };
+}
+
+function actualizarDiferencia(a, b) {
+  const { texto, clase } = textoDiferencia(a, b);
+  $("difValor").textContent = texto;
+  $("difValor").className = "diff-valor " + clase;
+  const mayor = Math.max(Number(a.final), Number(b.final));
+  out.getBoundingClientRect(); // fija el ancho inicial para que la barra crezca desde cero
+  [a, b].forEach((d) => {
+    out.querySelector(`.barra b[data-anio="${d.anio}"]`).style.width = `${Number(d.final) / mayor * 100}%`;
+  });
+}
+
+function anunciar(texto) {
+  clearTimeout(avisoTimer);
+  avisoTimer = setTimeout(() => { $("estado").textContent = texto; }, 700);
+}
+
+function actualizarResumen() {
+  if (resultados.length) {
+    $("resumenDatos").innerHTML = resultados.map((d) => `<span>Total ${d.anio}<b>${fmt(d.final)}</b></span>`).join("");
+  }
+  resumen.classList.toggle("ver", resultados.length > 0 && !resultadosVisibles);
+}
+
+function recalcular() {
+  const { centavos, error } = leerValor();
+  inputVC.setAttribute("aria-invalid", Boolean(error));
+  resultados = [];
+  if (error || centavos === 0n) {
+    detenerCifras();
+    animaciones.clear();
+    if (error) mostrarVista("error:" + error, `<div class="aviso error"><p>${error}</p></div>`);
+    else mostrarVista("vacio", PLANTILLA_VACIO);
+    anunciar(error || "");
+    actualizarResumen();
+    return;
+  }
+  const anios = currentMode === "ambos" ? ["2026", "2027"] : [currentMode];
+  resultados = anios.map((a) => calcular(a, selTipo.value, centavos));
+  const dos = resultados.length === 2;
+
+  mostrarVista("cards:" + anios, `
+    <div class="cards ${dos ? "dos" : ""}">${anios.map(plantillaCard).join("")}</div>
+    ${dos ? PLANTILLA_DIFERENCIA : ""}
+    <button type="button" class="btn-secondary btn-copiar" id="btnCopiar">${ICONO_COPIAR}<span>Copiar resumen</span></button>`);
+  resultados.forEach(actualizarCard);
+  if (dos) actualizarDiferencia(...resultados);
+  actualizarResumen();
+  anunciar(resultados.map((d) => `Total ${d.anio}: ${fmt(d.final)}`).join(". "));
+}
+
+function marcar(selector, activo) {
+  document.querySelectorAll(selector).forEach((p, i) => {
+    const on = activo(p);
+    p.classList.toggle("active", on);
+    p.setAttribute("aria-pressed", on);
+    if (on) p.parentElement.style.setProperty("--i", i);
+  });
+}
+
+function setMode(modo) {
+  currentMode = modo;
+  marcar(".pill[data-mode]", (p) => p.dataset.mode === modo);
+  recalcular();
+}
+
+function setDiscount(desc) {
+  currentDiscount = desc;
+  marcar(".pill[data-disc]", (p) => Number(p.dataset.disc) === desc);
+  document.querySelector(".pill[data-disc]").parentElement.classList.toggle("con-descuento", desc > 0);
+  recalcular();
+}
+
+// Deja la calculadora lista para el siguiente contribuyente
+function limpiar() {
+  inputVC.value = "";
+  selTipo.selectedIndex = 0;
+  setDiscount(0);
+  inputVC.focus();
+}
+
+function textoResumen() {
+  const lineas = [
+    "Impuesto predial",
+    `Valor catastral: ${fmt(leerValor().centavos)}`,
+    `Tipo de predio: ${TIPOS[selTipo.value]}`,
+    `Descuento: ${currentDiscount ? currentDiscount + "%" : "sin descuento"}`,
+    ...resultados.map((d) => `Total ${d.anio}: ${fmt(d.final)}${d.esMinima ? " (cuota mínima)" : ""}`)
+  ];
+  if (resultados.length === 2) lineas.push(`Variación: ${textoDiferencia(...resultados).texto}`);
+  return lineas.join("\n");
+}
+
+async function copiarResumen(btn) {
+  const texto = textoResumen();
+  let ok = true;
+  try {
+    await navigator.clipboard.writeText(texto);
+  } catch {
+    // Respaldo para cuando el archivo se abre sin https
+    const aux = document.createElement("textarea");
+    aux.value = texto;
+    aux.style.cssText = "position:fixed;top:0;opacity:0";
+    document.body.append(aux);
+    aux.select();
+    ok = document.execCommand("copy");
+    aux.remove();
+    btn.focus({ preventScroll: true });
+  }
+  btn.classList.toggle("ok", ok);
+  btn.innerHTML = (ok ? ICONO_LISTO : ICONO_COPIAR) + `<span>${ok ? "Resumen copiado" : "No se pudo copiar"}</span>`;
+  clearTimeout(avisoTimer);
+  $("estado").textContent = ok ? "Resumen copiado" : "No se pudo copiar";
+  clearTimeout(copiarTimer);
+  copiarTimer = setTimeout(() => {
+    btn.classList.remove("ok");
+    btn.innerHTML = ICONO_COPIAR + "<span>Copiar resumen</span>";
+  }, 1800);
+}
+
+// =====================================================================
+// 5. TABLAS DE CONSULTA (se generan desde TASAS)
+// =====================================================================
+function openModal(anio) {
+  // Resalta el rango que le toca al valor capturado
+  const { centavos, error } = leerValor();
+  const actual = !error && centavos > 0n ? calcular(anio, selTipo.value, centavos).rango : null;
+
+  $("modalTitle").textContent = `Tasas ${anio}`;
+  $("modalBody").innerHTML = Object.entries(TASAS[anio]).map(([tipo, rangos]) => `
+    <h3>${TIPOS[tipo]}</h3>
+    <table>
+      <tr><th>Rango</th><th>Al millar</th></tr>
+      ${rangos.map((r, i) => {
+        const esActual = tipo === selTipo.value && actual === `${r[0]} (${textoRango(rangos, i)})`;
+        return `<tr${esActual ? ' class="actual" aria-current="true"' : ""}><td>${r[0]} &middot; ${textoRango(rangos, i)}</td><td>${r[2].toFixed(4)}</td></tr>`;
+      }).join("")}
+    </table>
+  `).join("") + `<div>Cuota mínima anual: <strong>${fmt(cuotaMinima(anio))}</strong> (${UMAS_CUOTA_MINIMA} UMAs de ${fmt(aCentavos(UMA[anio]))})</div>`;
+  modal.showModal();
+  const body = $("modalBody"), fila = body.querySelector(".actual");
+  body.scrollTop = fila ? fila.closest("table").previousElementSibling.offsetTop - body.offsetTop - 18 : 0;
+}
+
+// =====================================================================
+// 6. TEMA CLARO / OSCURO
+// =====================================================================
+function setTema(tema, guardar) {
+  document.documentElement.dataset.tema = tema;
+  document.querySelector('meta[name="theme-color"]').content = tema === "oscuro" ? "#0c181d" : "#e8eef0";
+  $("btnTema").setAttribute("aria-label", `Cambiar a tema ${tema === "oscuro" ? "claro" : "oscuro"}`);
+  if (guardar) try { localStorage.setItem("tema", tema); } catch {}
+}
+
+// =====================================================================
+// 7. EVENTOS
+// =====================================================================
+inputVC.addEventListener("input", () => { formatearInput(); recalcular(); });
+selTipo.addEventListener("change", recalcular);
+$("btnLimpiar").addEventListener("click", limpiar);
+document.querySelectorAll(".pill[data-mode]").forEach((p) => p.addEventListener("click", () => setMode(p.dataset.mode)));
+document.querySelectorAll(".pill[data-disc]").forEach((p) => p.addEventListener("click", () => setDiscount(Number(p.dataset.disc))));
+document.querySelectorAll("[data-tabla]").forEach((b) => b.addEventListener("click", () => openModal(b.dataset.tabla)));
+$("modalClose").addEventListener("click", () => modal.close());
+modal.addEventListener("click", (e) => { if (e.target === modal) modal.close(); }); // clic en el fondo
+out.addEventListener("click", (e) => {
+  const btn = e.target.closest("#btnCopiar");
+  if (btn) copiarResumen(btn);
+});
+$("btnTema").addEventListener("click", () => setTema(document.documentElement.dataset.tema === "oscuro" ? "claro" : "oscuro", true));
+resumen.addEventListener("click", () => out.scrollIntoView({ behavior: sinMovimiento.matches ? "auto" : "smooth", block: "start" }));
+
+// El resumen fijo aparece solo si los resultados están más abajo de la pantalla
+new IntersectionObserver(([e]) => {
+  resultadosVisibles = e.isIntersecting || e.boundingClientRect.top < 0;
+  actualizarResumen();
+}, { rootMargin: "0px 0px -150px 0px" }).observe(out);
+
+setTema(document.documentElement.dataset.tema, false);
+setMode(currentMode);
+setDiscount(currentDiscount);
+</script>
+</body>
+</html>
